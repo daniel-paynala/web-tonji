@@ -723,7 +723,7 @@ function ChampMarchand({
         value={saisie}
         onChange={e => onSaisie(e.target.value)}
         onBlur={() => { void onBlur() }}
-        placeholder="ex : BARACHOIS01"
+        placeholder="ex : barachois01"
         autoCapitalize="characters"
         style={{ width: '100%', background: T.surfaceEl, borderRadius: '16px', border: `1.5px solid ${marchand ? T.primary : T.border}`, padding: '0 16px', height: '56px', outline: 'none', fontSize: '16px', fontWeight: 600, color: T.textStrong, fontFamily: 'inherit' }}
       />

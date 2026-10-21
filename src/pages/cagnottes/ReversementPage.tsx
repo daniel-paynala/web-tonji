@@ -323,7 +323,7 @@ export default function ReversementPage() {
                   setCandidats([]); setMarchandIntrouvable(null); setErreur('')
                 }}
                 onBlur={() => { void resoudre() }}
-                placeholder="ex : BARACHOIS01"
+                placeholder="ex : barachois01"
                 autoCapitalize="characters"
                 className="mt-1.5 w-full rounded-lg px-4 outline-none text-base font-semibold"
                 style={{ background: T.surfaceEl, border: `1.5px solid ${marchand ? T.primary : T.border}`, height: '48px', color: T.textStrong, fontFamily: 'inherit' }}
