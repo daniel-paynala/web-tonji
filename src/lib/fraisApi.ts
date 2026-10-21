@@ -46,6 +46,17 @@ export interface FraisConfig {
   plafondFraisRetrait: number
   /** Reversement gratuit sous ce montant, en FCFA. Zéro = aucune franchise. */
   franchiseRetrait: number
+  /**
+   * Plafond TOTAL de collecte d'une cagnotte, par type de compte.
+   *
+   * Ils manquaient à ce type : le serveur les envoyait, l'application Flutter
+   * les lisait, et le web les jetait pour coder 2 500 000 et 10 000 000 en
+   * dur. Relever le plafond depuis le back-office suivait donc sur l'app et
+   * pas ici — le web refusait un montant que le serveur aurait accepté, en
+   * annonçant un chiffre devenu faux.
+   */
+  plafondCagnotteParticulier: number
+  plafondCagnotteAssociation: number
 }
 
 /** Matrice tolérante à l'absence de la clé — un serveur plus ancien ne casse rien. */
@@ -93,7 +104,25 @@ export async function lireFrais(operateur = 'airtel', pays = 'GA'): Promise<Frai
     fraisMarchand: Number(r?.frais_marchand ?? 0),
     plafondFraisRetrait: Number(r?.plafond_frais_retrait ?? 0),
     franchiseRetrait: Number(r?.franchise_retrait ?? 0),
+    // Serveur plus ancien : on retombe sur les valeurs historiques, qui sont
+    // aussi celles du backend en l'absence de configuration.
+    plafondCagnotteParticulier: Number(r?.plafond_cagnotte_particulier ?? 2500000),
+    plafondCagnotteAssociation: Number(r?.plafond_cagnotte_association ?? 10000000),
   }
+}
+
+/**
+ * Le plafond de collecte qui s'applique à ce compte.
+ *
+ * Posé ici plutôt que dans chaque écran : c'est une règle, et une règle
+ * recopiée finit par diverger d'un écran à l'autre.
+ */
+export function plafondCagnotte(
+  cfg: FraisConfig | null,
+  estAssociation: boolean,
+): number {
+  if (!cfg) return estAssociation ? 10000000 : 2500000
+  return estAssociation ? cfg.plafondCagnotteAssociation : cfg.plafondCagnotteParticulier
 }
 
 /**

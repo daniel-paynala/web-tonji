@@ -25,7 +25,7 @@ import { T } from '@/lib/tokens'
 import { TONTINES_ACTIVES } from '@/lib/featureFlags'
 import { ApiError } from '@/lib/api'
 import {
-  useFraisConfig, fraisReversement, fraisRetraitEspeces, fmtFcfa, type FraisConfig,
+  useFraisConfig, fraisReversement, fraisRetraitEspeces, fmtFcfa, plafondCagnotte, type FraisConfig,
 } from '@/lib/fraisApi'
 import { useAuthStore } from '@/store/authStore'
 import {
@@ -1161,9 +1161,16 @@ export default function MobileCreateCagnotte() {
   // modéré) : l'étape de portée n'apparaît que pour elles ; les autres comptes
   // créent des cagnottes privées. Le backend applique la même règle.
   const estAssociation = user?.typeCompte === 'association'
-  // Plafond total de collecte (UX) selon le type de compte. Le backend enforce
-  // la valeur exacte configurée en base (renvoie une 422 si dépassement).
-  const plafondCible = estAssociation ? 10000000 : 2500000
+  // Plafond total de collecte, LU DEPUIS LA CONFIGURATION du serveur.
+  //
+  // Il était écrit en dur ici. Le serveur l'envoie pourtant, et l'application
+  // Flutter le lisait : relever le plafond depuis le back-office suivait donc
+  // sur l'app et pas sur le web, qui refusait un montant que le serveur aurait
+  // accepté — en annonçant au passage un chiffre devenu faux.
+  //
+  // Le repli reste 2,5 M / 10 M : ce sont les valeurs du backend quand rien
+  // n'est configuré, pas une invention de cet écran.
+  const plafondCible = plafondCagnotte(cfg, estAssociation)
 
   // Type éventuellement transmis par l'accueil via location.state (sinon sheet).
   const typeFromState = (location.state as { type?: TypeC } | null)?.type ?? null
