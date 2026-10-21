@@ -1161,6 +1161,8 @@ export default function MobileCreateCagnotte() {
   // modéré) : l'étape de portée n'apparaît que pour elles ; les autres comptes
   // créent des cagnottes privées. Le backend applique la même règle.
   const estAssociation = user?.typeCompte === 'association'
+  // La configuration tarifaire du serveur, dont le plafond de collecte.
+  const cfgPlafond = useFraisConfig()
   // Plafond total de collecte, LU DEPUIS LA CONFIGURATION du serveur.
   //
   // Il était écrit en dur ici. Le serveur l'envoie pourtant, et l'application
@@ -1170,7 +1172,7 @@ export default function MobileCreateCagnotte() {
   //
   // Le repli reste 2,5 M / 10 M : ce sont les valeurs du backend quand rien
   // n'est configuré, pas une invention de cet écran.
-  const plafondCible = plafondCagnotte(cfg, estAssociation)
+  const plafondCible = plafondCagnotte(cfgPlafond, estAssociation)
 
   // Type éventuellement transmis par l'accueil via location.state (sinon sheet).
   const typeFromState = (location.state as { type?: TypeC } | null)?.type ?? null
