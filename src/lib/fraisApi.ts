@@ -57,6 +57,14 @@ export interface FraisConfig {
    */
   plafondCagnotteParticulier: number
   plafondCagnotteAssociation: number
+  /**
+   * Durée de vie maximale d'une cagnotte ouverte, en JOURS.
+   *
+   * `null` = aucune limite, et ce n'est pas zéro : un zéro fermerait tout.
+   * Sert à annoncer la validité AVANT la création — sans quoi l'organisateur
+   * ne découvre l'échéance qu'une fois la collecte ouverte.
+   */
+  dureeMaxCagnotteJours: number | null
 }
 
 /** Matrice tolérante à l'absence de la clé — un serveur plus ancien ne casse rien. */
@@ -108,7 +116,33 @@ export async function lireFrais(operateur = 'airtel', pays = 'GA'): Promise<Frai
     // aussi celles du backend en l'absence de configuration.
     plafondCagnotteParticulier: Number(r?.plafond_cagnotte_particulier ?? 2500000),
     plafondCagnotteAssociation: Number(r?.plafond_cagnotte_association ?? 10000000),
+    // Serveur plus ancien, ou aucune durée réglée : pas de limite.
+    dureeMaxCagnotteJours:
+      r?.duree_max_cagnotte_jours == null ? null : Number(r.duree_max_cagnotte_jours),
   }
+}
+
+/**
+ * Une durée en jours, dite dans l'unité qui a du sens.
+ *
+ * 365 jours se dit « 1 an », 180 « 6 mois », 45 « 45 jours ». L'unité suit la
+ * DIVISIBILITÉ et non la taille : « 1 mois » pour 45 jours serait faux de
+ * moitié, et « 12 mois » pour 365 ne se dit pas comme un an.
+ *
+ * Même règle que côté application — les deux doivent dire la même chose du
+ * même réglage, sinon l'utilisateur qui passe de l'une à l'autre croit que
+ * quelque chose a changé.
+ */
+export function dureeEnClair(jours: number): string {
+  if (jours >= 365 && jours % 365 === 0) {
+    const ans = Math.floor(jours / 365)
+    return ans === 1 ? '1 an' : `${ans} ans`
+  }
+  if (jours >= 30 && jours % 30 === 0) {
+    const mois = Math.floor(jours / 30)
+    return mois === 1 ? '1 mois' : `${mois} mois`
+  }
+  return jours === 1 ? '1 jour' : `${jours} jours`
 }
 
 /**

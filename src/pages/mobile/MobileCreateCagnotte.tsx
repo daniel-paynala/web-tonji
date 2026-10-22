@@ -25,7 +25,8 @@ import { T } from '@/lib/tokens'
 import { TONTINES_ACTIVES } from '@/lib/featureFlags'
 import { ApiError } from '@/lib/api'
 import {
-  useFraisConfig, fraisReversement, fraisRetraitEspeces, fmtFcfa, plafondCagnotte, type FraisConfig,
+  useFraisConfig, fraisReversement, fraisRetraitEspeces, fmtFcfa, plafondCagnotte, dureeEnClair,
+  type FraisConfig,
 } from '@/lib/fraisApi'
 import { useAuthStore } from '@/store/authStore'
 import {
@@ -942,6 +943,38 @@ function LienRappelCGU({ accent, onOpen }: { accent: string; onOpen: () => void 
  * simulation le lui donne en francs. Les taux restent dans les conditions
  * d'utilisation, qui sont un texte contractuel et non l'UI de paiement.
  */
+/**
+ * Une indication posée sous une question : ce que le créateur doit savoir
+ * AVANT de répondre, pas après.
+ *
+ * Même rôle et même ton que `_CarteIndication` côté application : les deux
+ * parcours doivent apprendre la même chose au même moment, sinon l'un des
+ * deux laisse découvrir une règle au refus du serveur.
+ */
+function CarteIndication({
+  titre, detail, accent,
+}: {
+  titre: string
+  detail: string
+  accent: string
+}) {
+  return (
+    <div style={{
+      padding: '14px 16px',
+      background: T.surfaceEl,
+      borderRadius: '16px',
+      border: `1px solid ${T.border}`,
+    }}>
+      <p style={{ fontSize: '14px', fontWeight: 800, color: T.textStrong, lineHeight: 1.3 }}>
+        <span style={{ color: accent }}>⬦ </span>{titre}
+      </p>
+      <p style={{ fontSize: '12px', color: T.textSec, lineHeight: 1.4, marginTop: '4px' }}>
+        {detail}
+      </p>
+    </div>
+  )
+}
+
 function PanneauFrais({
   avecObjectif, montant, estTontine, estAssociation, accent,
 }: {
@@ -1687,10 +1720,28 @@ export default function MobileCreateCagnotte() {
             </AnimItem>
             <div style={{ height: '8px' }} />
             <AnimItem delay={0.1}>
-              <p style={{ fontSize: '12px', color: T.textTert }}>Plafond : 500&nbsp;000 FCFA par transaction.</p>
+              {/* Lu du serveur : la valeur était écrite en dur alors qu'elle
+                  est configurable, et un plafond annoncé faux est pire que
+                  pas de plafond annoncé. */}
+              <p style={{ fontSize: '12px', color: T.textTert }}>
+                Plafond&nbsp;: {fmtFcfa(cfgPlafond?.plafondParEnvoi ?? 500000)} FCFA par transaction.
+              </p>
             </AnimItem>
           </>
         )}
+
+        {/* Le plafond du SOLDE, dit quelle que soit la réponse : il s'applique
+            même sans objectif, et l'apprendre au refus d'une cotisation serait
+            l'apprendre trop tard. Absent du web jusqu'ici, alors que
+            l'application l'annonce. */}
+        <div style={{ height: '20px' }} />
+        <AnimItem delay={0.16}>
+          <CarteIndication
+            accent={accent}
+            titre={`Solde maximum de la cagnotte : ${fmtFcfa(plafondCible)} FCFA`}
+            detail="Le solde d'une cagnotte active ne peut pas dépasser ce montant. Transférez-le pour continuer à collecter."
+          />
+        </AnimItem>
 
         {/* Les frais sont annoncés que l'objectif soit fixé ou non : ce qui
             change, c'est la simulation, qui n'apparaît qu'avec un montant. */}
@@ -1733,6 +1784,27 @@ export default function MobileCreateCagnotte() {
               <div style={{ height: '24px' }} />
               <AnimItem delay={0.06}>
                 <DateFinField date={dateFin} onDate={setDateFin} min={today} max={max2y} accent={accent} />
+              </AnimItem>
+            </>
+          )}
+
+          {/* La durée de validité, quand une limite est réglée dans le
+              back-office. Dite ICI et pas après la création : c'est maintenant
+              que le créateur décide s'il lui faut une date plus courte.
+
+              Absente du web jusqu'ici : la clôture automatique s'appliquait à
+              ses collectes comme aux autres, sans qu'il en soit averti nulle
+              part. Elle ne s'affiche pas quand aucune durée n'est réglée —
+              annoncer une validité illimitée n'apprend rien. */}
+          {cfgPlafond?.dureeMaxCagnotteJours != null && (
+            <>
+              <div style={{ height: '20px' }} />
+              <AnimItem delay={0.16}>
+                <CarteIndication
+                  accent={accent}
+                  titre={`Votre cagnotte sera valable ${dureeEnClair(cfgPlafond.dureeMaxCagnotteJours)}`}
+                  detail="À cette échéance, les fonds collectés sont automatiquement transférés sur le numéro de retrait et la cagnotte est clôturée. Vous serez prévenu avant."
+                />
               </AnimItem>
             </>
           )}
