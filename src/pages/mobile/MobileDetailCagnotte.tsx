@@ -14,8 +14,14 @@ import { useState, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { T, grad } from '@/lib/tokens'
-import { chargerCagnotte, demarrerTontine, chargerInfoCagnottePublique, rejoindre } from '@/lib/cagnottesApi'
-import type { CagnotteDetail, Participant, Paiement, Reversement, InfoCagnottePublique } from '@/lib/cagnottesApi'
+import {
+  chargerCagnotte, demarrerTontine, chargerInfoCagnottePublique, rejoindre,
+  chargerModification, demanderModification, annulerModification, restantLisible,
+} from '@/lib/cagnottesApi'
+import type {
+  CagnotteDetail, Participant, Paiement, Reversement, InfoCagnottePublique,
+  EtatModification, ModificationCagnotte,
+} from '@/lib/cagnottesApi'
 import {
   quitterCagnotte, fermerCagnotte, supprimerCagnotte,
   supprimerParticipant as apiSupprimerParticipant,
@@ -593,6 +599,295 @@ function ConfirmSheet({ open, titre, message, labelConfirme, danger, onConfirme,
                 {labelConfirme}
               </button>
             </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  )
+}
+
+// ── Modifier le numéro de retrait — miroir de CarteModificationNumero (Flutter) ─
+//
+// Amendement à RÈGLE 3 (Daniel, 2026-12-07) : le numéro de retrait n'est plus
+// gravé pour toujours. Un numéro sans compte Mobile Money actif s'y inscrivait
+// définitivement, et le reversement échouait des semaines plus tard, sans
+// recours autre qu'une intervention administrateur à la main.
+//
+// Le changement est donc ouvert, mais encadré : OTP sur le numéro de
+// l'organisateur, puis un délai (48 h par défaut) pendant lequel il peut
+// annuler — et pendant lequel le REVERSEMENT AUTOMATIQUE est suspendu.
+//
+// Le composant se charge seul et ne rend RIEN tant que le dispositif est éteint
+// côté serveur : le poser dans la page ne change donc rien à l'écran actuel.
+function CarteModificationNumero({ c, onReload }: { c: CagnotteDetail; onReload: () => Promise<void> }) {
+  const [etat, setEtat] = useState<EtatModification | null>(null)
+  const [ouvert, setOuvert] = useState(false)
+  const [annulation, setAnnulation] = useState(false)
+
+  // `chargerModification` avale ses erreurs et rend un état fermé : mieux vaut
+  // ne rien proposer que proposer une action que le serveur refusera.
+  const charger = useCallback(async () => {
+    setEtat(await chargerModification(c.id))
+  }, [c.id])
+
+  useEffect(() => { void charger() }, [charger])
+
+  const annuler = async (demande: ModificationCagnotte) => {
+    if (annulation) return
+    setAnnulation(true)
+    try {
+      const ok = await annulerModification(demande.id)
+      // Un refus veut dire que la demande a pu être appliquée entre-temps : on
+      // relit plutôt que d'insister sur un message inventé.
+      if (!ok) alert('Cette modification n\'est plus annulable.')
+      await charger()
+      await onReload()
+    } finally {
+      setAnnulation(false)
+    }
+  }
+
+  // Pas encore chargé, ou dispositif éteint : rien du tout. Un squelette ferait
+  // clignoter la page pour un réglage secondaire.
+  if (!etat || !etat.possible) return null
+
+  const demande = etat.enCours
+
+  return (
+    <>
+      {demande ? (
+        <div style={{
+          marginBottom: '16px', padding: '14px 16px 16px', borderRadius: '16px',
+          background: T.warningSoft, border: `1.3px solid rgba(196,138,26,0.40)`,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span style={{ color: T.warning, flexShrink: 0 }}><IconTimer /></span>
+            <p style={{ fontSize: '15px', fontWeight: 800, color: T.textStrong, lineHeight: 1.3 }}>
+              Changement de numéro {restantLisible(demande.effectifLe)}
+            </p>
+          </div>
+          <p style={{ fontSize: '13px', color: T.textSec, lineHeight: 1.4, marginTop: '8px' }}>
+            {/* L'ancienne valeur n'est rappelée que si le serveur l'a donnée :
+                une collecte peut avoir été créée sans numéro. */}
+            {demande.precedenteMasquee
+              ? `De ${demande.precedenteMasquee} vers ${demande.valeurMasquee}.`
+              : `Nouveau numéro : ${demande.valeurMasquee}.`}
+          </p>
+          {/* La suspension est annoncée explicitement : elle a une conséquence
+              visible — l'argent ne tombe pas à 18 h. Sans ce mot, l'organisateur
+              croirait à une panne. */}
+          {demande.retraitAutoSuspendu && (
+            <p style={{ fontSize: '13px', fontWeight: 600, color: T.textSec, lineHeight: 1.4, marginTop: '6px' }}>
+              Le reversement automatique est suspendu jusque-là.
+            </p>
+          )}
+          {demande.annulable && (
+            <button
+              onClick={() => void annuler(demande)}
+              disabled={annulation}
+              style={{
+                marginTop: '12px', height: '44px', padding: '0 14px', borderRadius: '12px',
+                border: `1.3px solid rgba(184,58,42,0.35)`, background: T.coralSoft,
+                color: T.coralDark, fontSize: '14px', fontWeight: 700, fontFamily: 'inherit',
+                cursor: annulation ? 'default' : 'pointer', opacity: annulation ? 0.6 : 1,
+              }}
+            >
+              {annulation ? 'Annulation…' : 'Annuler le changement'}
+            </button>
+          )}
+        </div>
+      ) : (
+        // Volontairement sobre : changer le numéro de retrait n'est pas une
+        // action courante, et la mettre en avant inviterait à y toucher sans
+        // raison.
+        <button
+          onClick={() => setOuvert(true)}
+          style={{
+            width: '100%', marginBottom: '16px', padding: '16px', borderRadius: '16px',
+            background: T.surfaceEl, border: `1.3px solid ${T.border}`,
+            display: 'flex', alignItems: 'center', gap: '10px',
+            fontFamily: 'inherit', cursor: 'pointer', textAlign: 'left',
+          }}
+        >
+          <span style={{ color: T.textSec, flexShrink: 0 }}><IconPhone /></span>
+          <span style={{ flex: 1, fontSize: '15px', fontWeight: 700, color: T.textStrong }}>
+            Modifier le numéro de retrait
+          </span>
+          <span style={{ color: T.textTert, fontSize: '18px' }}>›</span>
+        </button>
+      )}
+
+      <FeuilleModificationNumero
+        open={ouvert}
+        cagnotteId={c.id}
+        delaiHeures={etat.delaiHeures}
+        onFerme={() => setOuvert(false)}
+        onDepose={async () => {
+          setOuvert(false)
+          await charger()
+          await onReload()
+        }}
+      />
+    </>
+  )
+}
+
+/**
+ * Feuille de saisie en deux temps, parce que le serveur en impose deux : la
+ * première validation renvoie 428 et envoie un SMS, la seconde enregistre.
+ *
+ * Le code n'est donc PAS demandé d'avance : il n'existe pas encore. Afficher
+ * les deux champs ensemble inviterait à attendre un SMS jamais parti.
+ */
+function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onDepose }: {
+  open: boolean
+  cagnotteId: string
+  delaiHeures: number
+  onFerme: () => void
+  onDepose: () => Promise<void>
+}) {
+  const [numero, setNumero] = useState('')
+  const [code, setCode] = useState('')
+  const [codeAttendu, setCodeAttendu] = useState(false)
+  const [enCours, setEnCours] = useState(false)
+  const [erreur, setErreur] = useState<string | null>(null)
+
+  // Chaque ouverture repart à zéro : garder un numéro d'un essai précédent
+  // ferait confirmer une valeur que l'organisateur ne relit pas.
+  useEffect(() => {
+    if (open) {
+      setNumero(''); setCode(''); setCodeAttendu(false); setErreur(null)
+    }
+  }, [open])
+
+  const envoyer = async () => {
+    if (enCours) return
+    // Garde locale minimale : le serveur valide pour de vrai. On évite juste un
+    // aller-retour pour un champ manifestement vide.
+    if (numero.trim().length < 8) { setErreur('Entrez un numéro Mobile Money valide.'); return }
+    if (codeAttendu && code.trim().length < 4) { setErreur('Entrez le code reçu par SMS.'); return }
+
+    setEnCours(true)
+    setErreur(null)
+    try {
+      const r = await demanderModification(cagnotteId, {
+        champ: 'numero_retrait',
+        valeur: numero.trim(),
+        codeOtp: codeAttendu ? code.trim() : undefined,
+      })
+      if (r.issue === 'otp_requis') {
+        // Premier temps franchi : le serveur a accepté le numéro et envoyé un
+        // code. On ouvre le second champ sans fermer la feuille.
+        setCodeAttendu(true)
+      } else if (r.issue === 'enregistree' || r.issue === 'deja_en_attente') {
+        // Dans les deux cas une demande court désormais : l'appelant doit
+        // recharger. `deja_en_attente` arrive si deux canaux ont demandé en
+        // même temps — ce n'est pas une erreur à montrer comme telle.
+        await onDepose()
+      } else {
+        // Le message vient du serveur, mot pour mot : l'écran et le refus
+        // doivent dire la même chose.
+        setErreur(r.message)
+      }
+    } finally {
+      setEnCours(false)
+    }
+  }
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          onClick={onFerme}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(20,32,46,0.45)',
+            zIndex: 60, display: 'flex', alignItems: 'flex-end',
+          }}
+        >
+          <motion.div
+            initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
+            transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+            onClick={e => e.stopPropagation()}
+            style={{
+              // Jamais de blanc pur dans l'UI : la surface ivoire du thème.
+              background: T.surface, borderRadius: '24px 24px 0 0',
+              padding: '20px 24px 32px', width: '100%',
+            }}
+          >
+            <p style={{ fontSize: '17px', fontWeight: 800, color: T.textStrong }}>
+              Modifier le numéro de retrait
+            </p>
+            {/* Les conséquences, avant la saisie : sans ce rappel, l'organisateur
+                croira ce soir à 18 h que le reversement est en panne. */}
+            <p style={{ fontSize: '13px', color: T.textSec, lineHeight: 1.45, marginTop: '8px' }}>
+              Le changement prend effet dans {delaiHeures} h. Jusque-là vous pouvez
+              annuler, et le reversement automatique est suspendu.
+            </p>
+
+            <input
+              value={numero}
+              onChange={e => setNumero(e.target.value.replace(/[^0-9+]/g, '').slice(0, 15))}
+              disabled={codeAttendu || enCours}
+              inputMode="tel"
+              /* Placeholder entièrement en minuscules, première lettre comprise. */
+              placeholder="ex : 077000000"
+              style={{
+                width: '100%', height: '52px', marginTop: '18px', padding: '0 14px',
+                borderRadius: '14px', border: `1.3px solid ${T.border}`,
+                background: T.surfaceEl, color: T.textStrong,
+                fontSize: '16px', fontWeight: 700, fontFamily: 'inherit',
+                opacity: codeAttendu ? 0.6 : 1,
+              }}
+            />
+
+            {codeAttendu && (
+              <>
+                <p style={{ fontSize: '13px', color: T.textSec, lineHeight: 1.4, marginTop: '14px' }}>
+                  Un code de confirmation vient de vous être envoyé par SMS.
+                </p>
+                <input
+                  value={code}
+                  onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  disabled={enCours}
+                  autoFocus
+                  inputMode="numeric"
+                  placeholder="ex : 123456"
+                  style={{
+                    width: '100%', height: '52px', marginTop: '10px', padding: '0 14px',
+                    borderRadius: '14px', border: `1.3px solid ${T.border}`,
+                    background: T.surfaceEl, color: T.textStrong,
+                    fontSize: '18px', fontWeight: 800, letterSpacing: '6px',
+                    fontFamily: 'inherit',
+                  }}
+                />
+              </>
+            )}
+
+            {erreur && (
+              <p style={{
+                marginTop: '12px', padding: '10px 12px', borderRadius: '12px',
+                background: T.coralSoft, color: T.coralDark,
+                fontSize: '13px', fontWeight: 600, lineHeight: 1.35,
+              }}>
+                {erreur}
+              </p>
+            )}
+
+            <button
+              onClick={() => void envoyer()}
+              disabled={enCours}
+              style={{
+                width: '100%', height: '52px', marginTop: '20px', borderRadius: '16px',
+                border: 'none', background: T.primary, color: T.surface,
+                fontSize: '16px', fontWeight: 800, fontFamily: 'inherit',
+                cursor: enCours ? 'default' : 'pointer', opacity: enCours ? 0.7 : 1,
+              }}
+            >
+              {/* Le libellé suit le temps où l'on se trouve : le premier appui ne
+                  confirme rien, il demande un code. */}
+              {enCours ? '…' : codeAttendu ? 'Confirmer' : 'Recevoir un code'}
+            </button>
           </motion.div>
         </motion.div>
       )}
@@ -1635,6 +1930,13 @@ export default function MobileDetailCagnotte() {
             {/* Toggle reversement systématique — cotisation ouverte active uniquement */}
             {!isTontine && !estTerminee && (
               <ToggleReversementAuto c={cagnotte} onReload={charger} />
+            )}
+
+            {/* Changer le numéro de retrait — amendement à RÈGLE 3 (2026-12-07).
+                Les tontines sont incluses : elles ont aussi un numéro de retrait.
+                Hors collecte terminée : il n'y a plus de reversement à rediriger. */}
+            {!estTerminee && (
+              <CarteModificationNumero c={cagnotte} onReload={charger} />
             )}
           </>
         )}

@@ -5,7 +5,7 @@
  *         (RawCagnotte contient participants/historique/sorties imbriqués)
  */
 
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 
 // ── Types wire (JSON backend) ─────────────────────────────────────────────────
 
@@ -618,5 +618,198 @@ export async function chargerInfoCagnottePublique(ref: string): Promise<InfoCagn
     }
   } catch {
     return null
+  }
+}
+
+// ── Modification encadrée d'un paramètre de collecte ─────────────────────────
+//
+// Amendement à RÈGLE 3 (Daniel, 2026-12-07) : le numéro de retrait se change,
+// mais sous OTP de l'organisateur et après un délai pendant lequel il peut
+// annuler — et pendant lequel le RETRAIT AUTOMATIQUE est suspendu.
+//
+// Miroir exact de `mobile/lib/features/cagnottes/domain/modification_cagnotte.dart`
+// et de `ModificationsCagnotteController`. Les numéros arrivent **déjà masqués**
+// du serveur : le clair ne traverse jamais l'API.
+
+/** Le paramètre visé. Un seul est ouvert pour le moment. */
+export type ChampModifiable = 'numero_retrait'
+
+/** Une demande en cours, telle que le serveur la décrit. */
+export interface ModificationCagnotte {
+  id: string
+  champ: string
+  /** La valeur demandée, masquée par le serveur. */
+  valeurMasquee: string
+  /** Celle qu'elle remplacera, masquée. `null` si la collecte n'en avait pas. */
+  precedenteMasquee: string | null
+  /** À partir de quand la valeur s'applique. */
+  effectifLe: Date
+  /** `en_attente` · `appliquee` · `annulee` */
+  statut: string
+  /** L'organisateur peut encore renoncer. */
+  annulable: boolean
+  /** Le reversement automatique ne part pas tant que c'est vrai. */
+  retraitAutoSuspendu: boolean
+}
+
+/** L'état du dispositif pour une collecte donnée. */
+export interface EtatModification {
+  /** Le dispositif est allumé côté serveur (drapeau par projet). */
+  possible: boolean
+  /** Délai annoncé à l'organisateur avant qu'il ne confirme. */
+  delaiHeures: number
+  /** La demande en cours, s'il y en a une. */
+  enCours: ModificationCagnotte | null
+}
+
+interface RawModification {
+  id: string
+  champ?: string
+  valeur_masquee?: string
+  precedente_masquee?: string | null
+  effectif_le: string
+  statut?: string
+  annulable?: boolean
+  retrait_auto_suspendu?: boolean
+}
+
+function mapModification(raw: RawModification): ModificationCagnotte {
+  return {
+    id: raw.id,
+    champ: raw.champ ?? 'numero_retrait',
+    valeurMasquee: raw.valeur_masquee ?? '',
+    precedenteMasquee: raw.precedente_masquee ?? null,
+    effectifLe: new Date(raw.effectif_le),
+    statut: raw.statut ?? 'en_attente',
+    annulable: raw.annulable ?? false,
+    retraitAutoSuspendu: raw.retrait_auto_suspendu ?? false,
+  }
+}
+
+/**
+ * Temps restant avant l'effet, formulé pour un bandeau.
+ *
+ * On s'arrête à l'heure près : annoncer « 47 h 38 min » donnerait une précision
+ * que le planificateur (toutes les 15 minutes) ne tient pas.
+ */
+export function restantLisible(effectifLe: Date): string {
+  const ms = effectifLe.getTime() - Date.now()
+  if (ms <= 0) return 'imminent'
+  const heures = Math.floor(ms / 3_600_000)
+  if (heures >= 1) return `dans ${heures} h`
+  return `dans ${Math.max(1, Math.floor(ms / 60_000))} min`
+}
+
+/**
+ * GET /api/mobile/cagnottes/:ref/modifications
+ *
+ * Un échec ou un 404 rend un état fermé : mieux vaut ne rien proposer que
+ * proposer une action que le serveur refusera.
+ */
+export async function chargerModification(reference: string): Promise<EtatModification> {
+  try {
+    const data = await api.get<{
+      modification_possible?: boolean
+      delai_heures?: number
+      modification?: RawModification | null
+    }>(`/api/mobile/cagnottes/${reference}/modifications`)
+    return {
+      possible: data.modification_possible ?? false,
+      delaiHeures: data.delai_heures ?? 48,
+      enCours: data.modification ? mapModification(data.modification) : null,
+    }
+  } catch {
+    return { possible: false, delaiHeures: 48, enCours: null }
+  }
+}
+
+/** Les issues possibles d'une demande, dérivées du `code` du serveur. */
+export type IssueModification =
+  | 'otp_requis'
+  | 'enregistree'
+  | 'deja_en_attente'
+  | 'refusee'
+  | 'indisponible'
+
+export interface ResultatModification {
+  issue: IssueModification
+  /** Message rédigé par le serveur, affichable en l'état. */
+  message: string
+  /** Où le code a été envoyé, masqué. Renseigné pour `otp_requis`. */
+  numeroMasque?: string
+  /**
+   * Code en clair, UNIQUEMENT quand le serveur tourne sur le pilote OTP `dev`.
+   * Absent partout ailleurs — ne jamais l'afficher sans le vérifier.
+   */
+  codeDev?: string
+  modification?: ModificationCagnotte
+}
+
+/**
+ * POST /api/mobile/cagnottes/:ref/modifications
+ *
+ * Deux temps dans un seul appel : sans `codeOtp` le serveur vérifie tout, envoie
+ * un SMS et répond 428 ; avec le code il enregistre la demande.
+ *
+ * Contrairement à l'app mobile, `ApiError` porte ici le message du serveur. On
+ * s'appuie donc sur le statut HTTP pour l'issue et sur le message pour le texte.
+ */
+export async function demanderModification(
+  reference: string,
+  payload: { champ: ChampModifiable; valeur: string; codeOtp?: string },
+): Promise<ResultatModification> {
+  try {
+    const data = await api.post<{
+      code?: string
+      message?: string
+      numero_masque?: string
+      code_dev?: string
+      modification?: RawModification | null
+    }>(`/api/mobile/cagnottes/${reference}/modifications`, {
+      champ: payload.champ,
+      valeur: payload.valeur,
+      ...(payload.codeOtp ? { code_otp: payload.codeOtp } : {}),
+    })
+    return {
+      issue: 'enregistree',
+      message: data.message ?? 'Modification enregistrée.',
+      modification: data.modification ? mapModification(data.modification) : undefined,
+    }
+  } catch (e) {
+    const err = e as ApiError
+    // 428 est propre à l'étape OTP, 409 à une demande déjà en cours, 403 au
+    // dispositif éteint. Le reste (422 surtout) est un refus dont seul le
+    // message compte : numéro inchangé, sans compte Mobile Money, code faux.
+    //
+    // Le corps du 428 porte `numero_masque` et `code_dev`, mais `ApiError` ne
+    // retient que le message : le destinataire masqué est donc perdu ici, et
+    // l'écran dit simplement « un code vous a été envoyé ». Pas de champ
+    // inventé qui resterait vide.
+    const status = err?.status ?? 0
+    if (status === 428) {
+      return { issue: 'otp_requis', message: err.message }
+    }
+    if (status === 409) {
+      return { issue: 'deja_en_attente', message: err.message }
+    }
+    if (status === 403) {
+      return { issue: 'indisponible', message: err.message }
+    }
+    return { issue: 'refusee', message: err?.message ?? 'Demande refusée.' }
+  }
+}
+
+/**
+ * DELETE /api/mobile/modifications/:id
+ *
+ * Rend `false` quand le serveur refuse — la demande a pu être appliquée
+ * entre-temps. L'appelant relit plutôt que d'insister.
+ */
+export async function annulerModification(id: string): Promise<boolean> {
+  try {
+    await api.delete(`/api/mobile/modifications/${id}`)
+    return true
+  } catch {
+    return false
   }
 }
