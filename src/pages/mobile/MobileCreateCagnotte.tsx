@@ -35,6 +35,7 @@ import {
   creerCagnotte,
 } from '@/lib/cagnottesApi'
 import type { Visibilite } from '@/lib/cagnottesApi'
+import { jugerNumeroRetrait, type StatutKycRetrait } from '@/lib/kycNumeroRetrait'
 import { useCgu } from '@/hooks/useCgu'
 
 // ── Types métier ────────────────────────────────────────────────────────────
@@ -44,7 +45,9 @@ type Periodicite = 'hebdomadaire' | 'mensuelle'
 type PeriodiciteCourte = '1sem' | '2sem' | '1mois'
 type FreqPenalite = 'heure' | 'jour'
 type ChoixRetrait = 'mon_numero' | 'autre_numero'
-type KycStatut = 'idle' | 'en_cours' | 'ok' | 'echec' | 'indisponible' | 'moov_warning'
+// Alias de la définition partagée : les statuts ne doivent pas diverger
+// entre la création et la modification du numéro de retrait.
+type KycStatut = StatutKycRetrait
 
 // ── Courbe d'animation easeOutCubic (équivalent Curves.easeOutCubic Flutter) ──
 const EASE_OUT_CUBIC: [number, number, number, number] = [0.33, 1, 0.68, 1]
@@ -1351,24 +1354,15 @@ export default function MobileCreateCagnotte() {
     res: { operateur: string; kyc_ok?: boolean; titulaire?: string | null; message?: string },
     local9: string,
   ) => {
-    const op = res.operateur
-    let statut: KycStatut
-    if (op === 'airtel') {
-      statut = res.kyc_ok === true ? 'ok' : res.kyc_ok === false ? 'echec' : 'indisponible'
-    } else if (op === 'moov') {
-      statut = 'moov_warning'
-    } else {
-      statut = 'echec'
-    }
-    setKycStatut(statut)
-    setKycMessage(res.message ?? '')
-    setKycTitulaire(statut === 'ok' ? (res.titulaire ?? null) : null)
-    // Airtel OK ou Moov accepté → numéro prêt en E.164.
-    if (statut === 'ok' || statut === 'moov_warning') {
-      setNumeroRetraitFinal('+241' + local9.slice(1))
-    } else {
-      setNumeroRetraitFinal(null)
-    }
+    // La règle (quel opérateur passe, lequel bloque, Moov avec avertissement)
+    // vit dans `@/lib/kycNumeroRetrait` et sert aussi au flux de modification.
+    // Elle était auparavant recopiée ici — et absente du flux de modification,
+    // qui envoyait donc un champ libre sans rien vérifier.
+    const verdict = jugerNumeroRetrait(res, local9)
+    setKycStatut(verdict.statut)
+    setKycMessage(verdict.message)
+    setKycTitulaire(verdict.titulaire)
+    setNumeroRetraitFinal(verdict.numeroPret)
   }
 
   const onChoix = (c: ChoixRetrait) => {

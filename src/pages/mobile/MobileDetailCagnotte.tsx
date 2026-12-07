@@ -28,6 +28,7 @@ import {
   reordonnerParticipants, toggleReversementAuto,
 } from '@/lib/cagnotteActionsApi'
 import { ApiError } from '@/lib/api'
+import { useVerificationNumeroRetrait } from '@/hooks/useVerificationNumeroRetrait'
 import { useAuthStore } from '@/store/authStore'
 import AuthBottomSheet from '@/components/auth/AuthBottomSheet'
 import { useSortiesAutorisees } from '@/lib/sortiesApi'
@@ -752,6 +753,15 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
   const [enCours, setEnCours] = useState(false)
   const [erreur, setErreur] = useState<string | null>(null)
 
+  // Vérification du numéro chez l'opérateur, et nom de son titulaire.
+  //
+  // Ce n'est pas un doublon du contrôle serveur : celui-ci refuse un numéro
+  // sans compte, mais ne peut pas voir que deux chiffres ont été intervertis —
+  // le résultat est alors un AUTRE numéro valide, appartenant à quelqu'un
+  // d'autre, et il l'accepte. Seul le nom du titulaire permet de s'en
+  // apercevoir, et le numéro de retrait est immuable (RÈGLE 3).
+  const kyc = useVerificationNumeroRetrait(numero)
+
   // Chaque ouverture repart à zéro : garder un numéro d'un essai précédent
   // ferait confirmer une valeur que l'organisateur ne relit pas.
   useEffect(() => {
@@ -762,9 +772,10 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
 
   const envoyer = async () => {
     if (enCours) return
-    // Garde locale minimale : le serveur valide pour de vrai. On évite juste un
-    // aller-retour pour un champ manifestement vide.
-    if (numero.trim().length < 8) { setErreur('Entrez un numéro Mobile Money valide.'); return }
+    // Le numéro n'a pas passé la vérification : il n'y a rien à soumettre. Ce
+    // cas ne devrait pas arriver, le bouton étant inerte — garde de ceinture,
+    // comme dans l'app (`ParametresCagnotteScreen._soumettre`).
+    if (!kyc.numeroPret) { setErreur('Vérifiez le numéro avant de continuer.'); return }
     if (codeAttendu && code.trim().length < 4) { setErreur('Entrez le code reçu par SMS.'); return }
 
     setEnCours(true)
@@ -772,7 +783,9 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
     try {
       const r = await demanderModification(cagnotteId, {
         champ: 'numero_retrait',
-        valeur: numero.trim(),
+        // E.164, comme l'app. Le serveur normalise de toute façon, mais les
+        // deux canaux doivent envoyer la même chose.
+        valeur: kyc.numeroPret,
         codeOtp: codeAttendu ? code.trim() : undefined,
       })
       if (r.issue === 'otp_requis') {
@@ -827,19 +840,91 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
 
             <input
               value={numero}
-              onChange={e => setNumero(e.target.value.replace(/[^0-9+]/g, '').slice(0, 15))}
+              /* Neuf chiffres au format local (0XXXXXXXX), comme la page de
+                 création : c'est ce que l'API de vérification attend. Un
+                 collage au format international est toléré, son indicatif est
+                 simplement retiré. */
+              onChange={e => setNumero(
+                e.target.value
+                  .replace(/\D/g, '')
+                  .replace(/^241/, '0')
+                  .slice(0, 9),
+              )}
               disabled={codeAttendu || enCours}
-              inputMode="tel"
+              inputMode="numeric"
               /* Placeholder entièrement en minuscules, première lettre comprise. */
               placeholder="ex : 077000000"
               style={{
                 width: '100%', height: '52px', marginTop: '18px', padding: '0 14px',
-                borderRadius: '14px', border: `1.3px solid ${T.border}`,
+                borderRadius: '14px',
+                /* La bordure porte le verdict : on le voit sans lire. */
+                border: `1.3px solid ${
+                  kyc.statut === 'ok' ? T.success
+                  : kyc.statut === 'echec' ? T.error
+                  : kyc.statut === 'moov_warning' ? T.warning
+                  : T.border
+                }`,
                 background: T.surfaceEl, color: T.textStrong,
                 fontSize: '16px', fontWeight: 700, fontFamily: 'inherit',
+                letterSpacing: '1px',
                 opacity: codeAttendu ? 0.6 : 1,
               }}
             />
+
+            {/* ── Verdict de la vérification ──────────────────────────────────
+                Le nom du titulaire est la pièce maîtresse, pas le verdict :
+                deux chiffres intervertis donnent un numéro valide appartenant
+                à quelqu'un d'autre, et seul ce nom permet de s'en apercevoir
+                avant de valider un champ devenu immuable. Il vient d'Airtel,
+                pas de Tonji — d'où la mention de la source, qui évite de le
+                confondre avec un nom saisi dans l'application. */}
+            {kyc.enCours && (
+              <p style={{ fontSize: '13px', color: T.textSec, marginTop: '10px', fontWeight: 600 }}>
+                Vérification du numéro…
+              </p>
+            )}
+
+            {kyc.statut === 'ok' && (
+              <div style={{
+                marginTop: '10px', padding: '10px 12px', borderRadius: '12px',
+                background: T.successSoft,
+              }}>
+                {/* L'opérateur confirme le compte mais ne renvoie pas toujours
+                    le nom. Sans ce second cas, le bouton devenait actif sans
+                    qu'aucune confirmation n'apparaisse à l'écran. */}
+                <p style={{ fontSize: '15px', fontWeight: 700, color: T.success, lineHeight: 1.3 }}>
+                  {kyc.titulaire ?? 'Compte Mobile Money vérifié'}
+                </p>
+                <p style={{ fontSize: '11px', color: T.textSec, marginTop: '2px' }}>
+                  {kyc.titulaire
+                    ? 'titulaire du compte, selon l\u2019opérateur'
+                    : "l'opérateur n'a pas communiqué le nom du titulaire — relisez le numéro chiffre par chiffre"}
+                </p>
+              </div>
+            )}
+
+            {(kyc.statut === 'echec' || kyc.statut === 'moov_warning' || kyc.statut === 'indisponible') && (
+              <p style={{
+                marginTop: '10px', padding: '10px 12px', borderRadius: '12px',
+                fontSize: '13px', fontWeight: 600, lineHeight: 1.35,
+                background: kyc.statut === 'echec' ? T.errorSoft
+                  : kyc.statut === 'moov_warning' ? T.warningSoft
+                  : T.surfaceEl,
+                color: kyc.statut === 'echec' ? T.error
+                  : kyc.statut === 'moov_warning' ? T.warning
+                  : T.textSec,
+              }}>
+                {/* Le message du serveur mot pour mot quand il y en a un :
+                    l'écran et le refus doivent dire la même chose. */}
+                {kyc.message || (
+                  kyc.statut === 'echec'
+                    ? "Ce numéro n'a pas de compte Mobile Money actif."
+                    : kyc.statut === 'moov_warning'
+                      ? "Numéro Moov : le nom du titulaire ne peut pas être vérifié. Relisez-le chiffre par chiffre."
+                      : "Vérification indisponible pour l'instant."
+                )}
+              </p>
+            )}
 
             {codeAttendu && (
               <>
@@ -876,12 +961,18 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
 
             <button
               onClick={() => void envoyer()}
-              disabled={enCours}
+              /* Inerte tant que la vérification n'a pas abouti — miroir de
+                 `_numeroPret == null` dans l'app. Une fois le code demandé, le
+                 numéro est figé et vérifié : le bouton ne dépend plus que de
+                 l'appel en cours. */
+              disabled={enCours || (!codeAttendu && !kyc.numeroPret)}
               style={{
                 width: '100%', height: '52px', marginTop: '20px', borderRadius: '16px',
                 border: 'none', background: T.primary, color: T.surface,
                 fontSize: '16px', fontWeight: 800, fontFamily: 'inherit',
-                cursor: enCours ? 'default' : 'pointer', opacity: enCours ? 0.7 : 1,
+                cursor: enCours || (!codeAttendu && !kyc.numeroPret) ? 'default' : 'pointer',
+                opacity: enCours || (!codeAttendu && !kyc.numeroPret) ? 0.5 : 1,
+                transition: 'opacity 0.18s',
               }}
             >
               {/* Le libellé suit le temps où l'on se trouve : le premier appui ne
