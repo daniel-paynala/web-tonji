@@ -13,8 +13,9 @@ import {
  * et récupère le nom de son titulaire.
  *
  * La règle du verdict vit dans `@/lib/kycNumeroRetrait` — voir là-bas pourquoi
- * Moov passe et pourquoi cette vérification n'est pas redondante avec celle du
- * serveur. Ce hook ne gère que le QUAND et les conditions de course.
+ * Moov est REFUSÉ (pas d'API de décaissement) et pourquoi cette vérification
+ * n'est pas redondante avec celle du serveur. Ce hook ne gère que le QUAND et
+ * les conditions de course.
  *
  * ── Quand la vérification part ──────────────────────────────────────────────
  *
@@ -106,7 +107,7 @@ export function apparenceStatut(statut: StatutKycRetrait): {
   switch (statut) {
     case 'ok':             return { couleur: 'success', icone: '✓' }
     case 'echec':          return { couleur: 'error',   icone: '✕' }
-    case 'moov_warning':   return { couleur: 'warning', icone: '!' }
+    case 'payout_impossible':   return { couleur: 'warning', icone: '!' }
     case 'indisponible':   return { couleur: 'neutre',  icone: '?' }
     default:               return { couleur: 'neutre',  icone: null }
   }

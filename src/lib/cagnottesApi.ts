@@ -393,12 +393,27 @@ export async function genererReference(): Promise<string> {
  * Moov, pour un numéro sans compte, et si le service est indisponible.
  */
 export async function verifierNumeroRetrait(numero9digits: string): Promise<{
+  /**
+   * La décision du serveur. C'est le seul champ sur lequel se décider : le
+   * serveur exige que l'opérateur sache DÉCAISSER et que le compte soit
+   * vérifié. Absent si le serveur est antérieur au 2026-12-07.
+   */
+  accepte?: boolean
+  /** Pourquoi c'est refusé : payout_indisponible, operateur_inconnu, sans_compte, verification_indisponible. */
+  motif?: string | null
   operateur: string
   kyc_ok?: boolean
   titulaire?: string | null
   message?: string
 }> {
-  return api.post<{ operateur: string; kyc_ok?: boolean; titulaire?: string | null; message?: string }>(
+  return api.post<{
+    accepte?: boolean
+    motif?: string | null
+    operateur: string
+    kyc_ok?: boolean
+    titulaire?: string | null
+    message?: string
+  }>(
     '/api/mobile/kyc/verifier-numero',
     { numero: numero9digits },
   )

@@ -861,7 +861,7 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
                 border: `1.3px solid ${
                   kyc.statut === 'ok' ? T.success
                   : kyc.statut === 'echec' ? T.error
-                  : kyc.statut === 'moov_warning' ? T.warning
+                  : kyc.statut === 'payout_impossible' ? T.warning
                   : T.border
                 }`,
                 background: T.surfaceEl, color: T.textStrong,
@@ -903,24 +903,26 @@ function FeuilleModificationNumero({ open, cagnotteId, delaiHeures, onFerme, onD
               </div>
             )}
 
-            {(kyc.statut === 'echec' || kyc.statut === 'moov_warning' || kyc.statut === 'indisponible') && (
+            {(kyc.statut === 'echec' || kyc.statut === 'payout_impossible' || kyc.statut === 'indisponible') && (
               <p style={{
                 marginTop: '10px', padding: '10px 12px', borderRadius: '12px',
                 fontSize: '13px', fontWeight: 600, lineHeight: 1.35,
                 background: kyc.statut === 'echec' ? T.errorSoft
-                  : kyc.statut === 'moov_warning' ? T.warningSoft
+                  : kyc.statut === 'payout_impossible' ? T.warningSoft
                   : T.surfaceEl,
                 color: kyc.statut === 'echec' ? T.error
-                  : kyc.statut === 'moov_warning' ? T.warning
+                  : kyc.statut === 'payout_impossible' ? T.warning
                   : T.textSec,
               }}>
                 {/* Le message du serveur mot pour mot quand il y en a un :
                     l'écran et le refus doivent dire la même chose. */}
+                {/* Le message du serveur mot pour mot quand il y en a un. Les
+                    replis ci-dessous ne servent qu'à un serveur muet. */}
                 {kyc.message || (
                   kyc.statut === 'echec'
                     ? "Ce numéro n'a pas de compte Mobile Money actif."
-                    : kyc.statut === 'moov_warning'
-                      ? "Numéro Moov : le nom du titulaire ne peut pas être vérifié. Relisez-le chiffre par chiffre."
+                    : kyc.statut === 'payout_impossible'
+                      ? "Nous ne pouvons pas encore envoyer d'argent vers cet opérateur. Indiquez un numéro Airtel Money : c'est sur lui que la collecte sera reversée."
                       : "Vérification indisponible pour l'instant."
                 )}
               </p>

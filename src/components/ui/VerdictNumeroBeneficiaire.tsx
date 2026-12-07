@@ -45,7 +45,12 @@ export function VerdictNumeroBeneficiaire({
     },
     moov: {
       couleur: T.warning,
-      texte: 'Numéro Moov Money — vérifiez que le compte est actif.',
+      // Le reversement vers Moov est interdit, et il l'était déjà. Dire
+      // « vérifiez que le compte est actif » envoyait l'utilisateur
+      // vérifier un compte parfaitement actif : la raison est de notre
+      // côté, nous n'avons pas d'API de décaissement Moov.
+      texte: "Nous ne pouvons pas encore envoyer d'argent vers un numéro Moov. "
+        + 'Saisissez un numéro Airtel Money.',
       icone: 'alerte' as const,
     },
     operateur_inconnu: {

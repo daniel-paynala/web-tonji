@@ -785,7 +785,7 @@ function KycIndicateur({ statut }: { statut: KycStatut }) {
   )
   if (statut === 'ok') return <IconCheckCircle color={T.success} />
   if (statut === 'echec') return <IconCancel color={T.error} />
-  if (statut === 'moov_warning') return <IconWarning color={T.warning} />
+  if (statut === 'payout_impossible') return <IconWarning color={T.warning} />
   return <IconHelpOutline color={T.textTert} />
 }
 
@@ -793,7 +793,7 @@ function KycIndicateur({ statut }: { statut: KycStatut }) {
 function bandeauKycCouleurs(s: KycStatut): { bg: string; color: string } {
   if (s === 'ok') return { bg: T.successSoft, color: T.success }
   if (s === 'echec') return { bg: T.errorSoft, color: T.error }
-  if (s === 'moov_warning') return { bg: `${T.warning}1F`, color: T.warning }
+  if (s === 'payout_impossible') return { bg: `${T.warning}1F`, color: T.warning }
   if (s === 'indisponible') return { bg: T.surfaceEl, color: T.textTert }
   return { bg: T.surfaceEl, color: T.textSec }
 }

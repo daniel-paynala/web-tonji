@@ -23,30 +23,52 @@
  * l'opérateur, montré à l'organisateur avant qu'il valide. Sur un champ
  * immuable une fois la collecte active (RÈGLE 3), c'est le dernier filet.
  *
- * ── Pourquoi Moov passe ─────────────────────────────────────────────────────
+ * ── Pourquoi Moov ne passe PAS (décision de Daniel, 2026-12-07) ─────────────
  *
- * Moov ne propose aucun KYC. Le refuser rendrait tout bénéficiaire Moov
- * inéligible alors que le serveur, lui, l'accepte : le même numéro serait
- * refusé d'un côté et accepté de l'autre. On le laisse donc passer avec un
- * avertissement — exactement ce que fait l'app.
+ * Nous n'avons **pas d'API de décaissement Moov**. Un numéro Moov gravé comme
+ * numéro de retrait rendrait la collecte **inencaissable** — et le numéro est
+ * immuable dès qu'elle est active (RÈGLE 3), donc c'est irrattrapable.
  *
- * ⚠️ Ne pas confondre avec `useVerificationBeneficiaire`, qui sert au
- * REVERSEMENT et n'autorise QUE Airtel vérifié. Les deux règles diffèrent
- * volontairement : un reversement fait partir l'argent tout de suite, un
- * numéro de retrait enregistre une destination pour plus tard.
+ * Moov était auparavant accepté ici avec un simple avertissement, en miroir de
+ * l'app. Il n'était bloqué en pratique que par accident : aucune ligne Moov
+ * n'étant ACTIVE en configuration, la détection d'opérateur rendait
+ * « inconnu ». Le jour où quelqu'un aurait activé Moov pour laisser ses
+ * numéros COTISER, Moov serait devenu accepté comme destination de
+ * reversement, en silence.
+ *
+ * ── Qui décide, maintenant ──────────────────────────────────────────────────
+ *
+ * Le **serveur**. `POST /api/mobile/kyc/verifier-numero` renvoie `accepte`,
+ * issu de `VerificationNumeroRetrait::accepte()` : l'opérateur doit savoir
+ * décaisser (capacité `payout` du couple opérateur/pays, lue en configuration
+ * et non écrite en dur) ET le compte doit être vérifié.
+ *
+ * La table ci-dessous reste le repli pour un serveur antérieur au 2026-12-07,
+ * qui ne renvoie pas `accepte`. Elle n'est jamais plus permissive que lui.
  */
 
-/** États de la vérification — mêmes noms que l'enum `_KycStatut` de l'app. */
+/**
+ * États de la vérification.
+ *
+ * `payout_impossible` remplace l'ancien `moov_warning` : ce n'est plus un
+ * avertissement que l'on pouvait outrepasser, c'est un refus. Le renommer
+ * plutôt que de changer son sens évite qu'un écran continue de l'afficher
+ * comme une simple mise en garde.
+ */
 export type StatutKycRetrait =
   | 'idle'
   | 'en_cours'
   | 'ok'
   | 'echec'
   | 'indisponible'
-  | 'moov_warning'
+  | 'payout_impossible'
 
 /** Réponse de `POST /api/mobile/kyc/verifier-numero`. */
 export interface ReponseKycRetrait {
+  /** Décision du serveur. Absente si le serveur est antérieur au 2026-12-07. */
+  accepte?: boolean
+  /** Motif du refus : payout_indisponible · operateur_inconnu · sans_compte · verification_indisponible. */
+  motif?: string | null
   operateur: string
   kyc_ok?: boolean
   titulaire?: string | null
@@ -82,42 +104,66 @@ export function versE164(local9: string): string {
 }
 
 /**
- * Traduit la réponse de l'opérateur en verdict.
+ * Traduit la réponse du serveur en verdict.
  *
- * Miroir exact de `SectionNumeroRetrait._verifier()` :
+ * | cas | statut | numéro prêt |
+ * |---|---|---|
+ * | `accepte: true` | `ok` | oui |
+ * | `accepte: false`, motif `payout_indisponible` | `payout_impossible` | **non** |
+ * | `accepte: false`, motif `sans_compte` | `echec` | non |
+ * | `accepte: false`, autre motif | `indisponible` | non |
  *
- * | opérateur | `kyc_ok` | statut         | numéro prêt |
- * |-----------|----------|----------------|-------------|
- * | airtel    | `true`   | `ok`           | oui         |
- * | airtel    | `false`  | `echec`        | non         |
- * | airtel    | absent   | `indisponible` | non         |
- * | moov      | —        | `moov_warning` | oui         |
- * | autre     | —        | `echec`        | non         |
+ * Repli si le serveur ne renvoie pas `accepte` (antérieur au 2026-12-07) :
+ * seul `airtel` + `kyc_ok === true` passe. Moov et tout autre opérateur sont
+ * refusés — jamais plus permissif que le serveur.
  */
 export function jugerNumeroRetrait(
   res: ReponseKycRetrait,
   local9: string,
 ): VerdictNumeroRetrait {
-  let statut: StatutKycRetrait
-  if (res.operateur === 'airtel') {
-    statut = res.kyc_ok === true
-      ? 'ok'
-      : res.kyc_ok === false
-        ? 'echec'
-        : 'indisponible'
-  } else if (res.operateur === 'moov') {
-    statut = 'moov_warning'
-  } else {
-    statut = 'echec'
+  const message = res.message ?? ''
+
+  // ── Chemin normal : le serveur a tranché ───────────────────────────────────
+  if (typeof res.accepte === 'boolean') {
+    if (res.accepte) {
+      return {
+        statut: 'ok',
+        titulaire: res.titulaire ?? null,
+        numeroPret: versE164(local9),
+        message,
+      }
+    }
+
+    return {
+      statut: res.motif === 'payout_indisponible'
+        ? 'payout_impossible'
+        : res.motif === 'sans_compte'
+          ? 'echec'
+          : res.motif === 'operateur_inconnu'
+            ? 'echec'
+            : 'indisponible',
+      titulaire: null,
+      numeroPret: null,
+      message,
+    }
   }
 
+  // ── Repli : serveur antérieur, qui ne rend que des faits ──────────────────
+  const accepte = res.operateur === 'airtel' && res.kyc_ok === true
+
   return {
-    statut,
+    statut: accepte
+      ? 'ok'
+      : res.operateur !== 'airtel'
+        ? 'payout_impossible'
+        : res.kyc_ok === false
+          ? 'echec'
+          : 'indisponible',
     // Le titulaire ne vaut que pour un compte réellement vérifié. Afficher un
     // nom sous un verdict incertain inviterait à s'y fier.
-    titulaire: statut === 'ok' ? (res.titulaire ?? null) : null,
-    numeroPret: statut === 'ok' || statut === 'moov_warning' ? versE164(local9) : null,
-    message: res.message ?? '',
+    titulaire: accepte ? (res.titulaire ?? null) : null,
+    numeroPret: accepte ? versE164(local9) : null,
+    message,
   }
 }
 
