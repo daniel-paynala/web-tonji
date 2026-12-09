@@ -10,9 +10,10 @@
  */
 
 import { ApiError } from './api'
+import { API_BASE } from './apiBase'
 
 // Base API alignée sur lib/api.ts (même variable d'env, même défaut).
-const BASE = import.meta.env.VITE_API_URL ?? 'http://51.44.254.213'
+const BASE = API_BASE
 
 /** Lit le token Sanctum stocké par le store zustand (clé 'tonji-auth'). */
 function token(): string | null {

@@ -6,6 +6,7 @@
  */
 
 import { api, ApiError } from '@/lib/api'
+import { API_BASE } from './apiBase'
 
 // ── Types wire (JSON backend) ─────────────────────────────────────────────────
 
@@ -611,7 +612,7 @@ export interface InfoCagnottePublique {
 // Endpoint public — pas de token requis. Utilisé par InvitationPage et DetailCagnottePage (non connecté).
 // Route backend suggérée : GET /api/public/cagnottes/:ref
 export async function chargerInfoCagnottePublique(ref: string): Promise<InfoCagnottePublique | null> {
-  const BASE = import.meta.env.VITE_API_URL ?? 'http://51.44.254.213'
+  const BASE = API_BASE
   try {
     const resp = await fetch(`${BASE}/api/public/cagnottes/${ref}`, {
       headers: { Accept: 'application/json' },

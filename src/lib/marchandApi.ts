@@ -7,7 +7,9 @@
  * Deux publics, deux sessions, deux clients.
  */
 
-const BASE = import.meta.env.VITE_API_URL ?? 'https://api.tonji.ga'
+import { API_BASE } from './apiBase'
+
+const BASE = API_BASE
 
 
 /** Clé de stockage propre au portail — jamais celle du client. */

@@ -1,6 +1,7 @@
 import { useLoadingStore } from '@/store/loadingStore'
+import { API_BASE } from './apiBase'
 
-const BASE = import.meta.env.VITE_API_URL ?? 'http://51.44.254.213'
+const BASE = API_BASE
 
 function token(): string | null {
   try {
